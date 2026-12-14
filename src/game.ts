@@ -10,6 +10,32 @@ export interface Player {
   coalitionWith: FactionId | null
 }
 
+/** Has a VP marker on the score track (not removed by dominance or a coalition). */
+export const onTrack = (p: Player) => !p.dominance && !p.coalitionWith
+
+/** The other side of a coalition, in either direction. */
+export function partnerOf(players: Player[], p: Player): Player | undefined {
+  return players.find((x) => x.faction === p.coalitionWith) ?? players.find((x) => x.coalitionWith === p.faction)
+}
+
+export const isVagabond = (f: FactionId) => f === 'vagabond' || f === 'vagabond2'
+
+/**
+ * Players a Vagabond may form a coalition with: 4+ players, at least 10 VP, no dominance card
+ * or coalition of their own, and the target must have the fewest VP among everyone still on the
+ * track (ties are the Vagabond's choice). A player already coalitioned into can't be picked.
+ */
+export function coalitionTargets(players: Player[], faction: FactionId): Player[] {
+  const me = players.find((p) => p.faction === faction)
+  if (!me || !isVagabond(faction) || players.length < 4) return []
+  // Activating a dominance card is what forms the coalition, so holding one is fine.
+  if (me.vp < 10 || me.coalitionWith) return []
+  const others = players.filter((p) => p.faction !== faction && onTrack(p))
+  if (!others.length) return []
+  const low = Math.min(...others.map((p) => p.vp))
+  return others.filter((p) => p.vp === low && !players.some((x) => x.coalitionWith === p.faction))
+}
+
 export interface LogEntry {
   faction: FactionId
   text: string
@@ -47,9 +73,13 @@ export interface Game {
   /** Epoch ms when the game was ended, or 0 while it's being played. */
   endedAt: number
   log: LogEntry[]
-  undo: { players: Player[]; log: LogEntry[]; round: number; turn: number; turns: TurnRecord[]; turnStartedAt: number }[]
+  undo: { players: Player[]; log: LogEntry[]; round: number; turn: number; turns: TurnRecord[]; turnStartedAt: number; dominanceWin: FactionId | null }[]
   rotate: boolean
   winnerSeen: boolean
+  /** Player who won by holding a fulfilled dominance card into their next turn, if any. */
+  dominanceWin: FactionId | null
+  /** Player whose turn just started holding a dominance card; asked whether they really rule it. */
+  dominanceCheck: FactionId | null
   map: MapId
   /** Suit of each clearing, or null to use the suits printed on the map. */
   clearings: ClearingSuit[] | null
@@ -79,6 +109,8 @@ export type Action =
   | { type: 'endTurn' }
   | { type: 'toggleRotate' }
   | { type: 'dismissWinner' }
+  | { type: 'showWinner' }
+  | { type: 'confirmDominance'; won: boolean }
   | { type: 'finish' }
   | { type: 'resume' }
   | { type: 'end' }
@@ -104,6 +136,8 @@ function initial(): Game {
     undo: [],
     rotate: false,
     winnerSeen: false,
+    dominanceWin: null,
+    dominanceCheck: null,
     map: 'autumn',
     clearings: null,
     deck: 'standard',
@@ -130,7 +164,7 @@ function load(): Game {
 }
 
 function withUndo(g: Game): Game['undo'] {
-  return [...g.undo, { players: g.players, log: g.log, round: g.round, turn: g.turn, turns: g.turns, turnStartedAt: g.turnStartedAt }].slice(-100)
+  return [...g.undo, { players: g.players, log: g.log, round: g.round, turn: g.turn, turns: g.turns, turnStartedAt: g.turnStartedAt, dominanceWin: g.dominanceWin }].slice(-100)
 }
 
 function updatePlayer(g: Game, id: FactionId, fn: (p: Player) => Player) {
@@ -195,6 +229,8 @@ function reducer(g: Game, a: Action): Game {
         log: [],
         undo: [],
         winnerSeen: false,
+        dominanceWin: null,
+        dominanceCheck: null,
         players: g.players.map((p) => ({ ...p, vp: 0, dominance: null, coalitionWith: null })),
       }
     case 'toTurnOrder':
@@ -216,7 +252,8 @@ function reducer(g: Game, a: Action): Game {
       return { ...g, screen: g.screen === 'score' ? 'setup' : g.screen === 'setup' ? 'woodland' : 'pick' }
     case 'score': {
       const p = g.players.find((x) => x.faction === a.faction)
-      if (!p) return g
+      // A player holding a dominance card is off the score scale and can't score.
+      if (!p || !onTrack(p)) return g
       const vp = Math.max(0, Math.min(WIN_VP, p.vp + a.delta))
       if (vp === p.vp) return g
       const change = vp - p.vp
@@ -227,32 +264,42 @@ function reducer(g: Game, a: Action): Game {
         log: [...g.log, { faction: a.faction, text: (change > 0 ? '+' : '−') + Math.abs(change), round: g.round, turn: g.turns.length }],
       }
     }
-    case 'dominance':
+    case 'dominance': {
+      // Playing a dominance card needs 10 VP and is never available to a Vagabond (they form a coalition instead).
+      const p = g.players.find((x) => x.faction === a.faction)
+      if (a.suit && (!p || p.coalitionWith || p.vp < 10 || isVagabond(a.faction))) return g
       return {
         ...g,
         undo: withUndo(g),
         players: updatePlayer(g, a.faction, (x) => ({ ...x, dominance: a.suit })),
         log: [...g.log, { faction: a.faction, text: a.suit ? `played ${a.suit} dominance` : 'dropped dominance', round: g.round }],
       }
-    case 'coalition':
+    }
+    case 'coalition': {
+      // Coalitions are permanent: only forming one is allowed, never leaving.
+      if (!a.with || !coalitionTargets(g.players, a.faction).some((x) => x.faction === a.with)) return g
       return {
         ...g,
         undo: withUndo(g),
-        players: updatePlayer(g, a.faction, (x) => ({ ...x, coalitionWith: a.with })),
-        log: [...g.log, { faction: a.faction, text: a.with ? `formed a coalition` : 'left the coalition', round: g.round }],
+        players: updatePlayer(g, a.faction, (x) => ({ ...x, coalitionWith: a.with, dominance: null })),
+        log: [...g.log, { faction: a.faction, text: `formed a coalition with ${FACTION_BY_ID[a.with].short}`, round: g.round }],
       }
+    }
     case 'undo': {
       const last = g.undo[g.undo.length - 1]
       if (!last) return g
-      return { ...g, ...last, undo: g.undo.slice(0, -1), winnerSeen: false }
+      return { ...g, ...last, undo: g.undo.slice(0, -1), winnerSeen: false, dominanceCheck: null }
     }
     case 'endTurn': {
       // Passing the turn back to the first player starts a new round.
       const turn = (g.turn + 1) % g.players.length
       const now = Date.now()
+      // Holding a dominance card at the start of their turn: ask whether they really rule it.
+      const dominant = g.players[turn].dominance ? g.players[turn].faction : null
       return {
         ...g,
         undo: withUndo(g),
+        dominanceCheck: g.dominanceWin ? null : dominant,
         turn,
         round: turn === 0 ? g.round + 1 : g.round,
         turns: [...g.turns, { faction: g.players[g.turn].faction, round: g.round, ms: now - g.turnStartedAt }],
@@ -263,6 +310,13 @@ function reducer(g: Game, a: Action): Game {
       return { ...g, rotate: !g.rotate }
     case 'dismissWinner':
       return { ...g, winnerSeen: true }
+    case 'showWinner':
+      return { ...g, winnerSeen: false }
+    case 'confirmDominance':
+      if (!g.dominanceCheck) return g
+      return a.won
+        ? { ...g, dominanceWin: g.dominanceCheck, dominanceCheck: null, winnerSeen: false }
+        : { ...g, dominanceCheck: null }
     case 'finish':
       return { ...g, screen: 'stats', endedAt: Date.now() }
     case 'resume': {
