@@ -1,6 +1,6 @@
 import type { Box } from './factions'
 
-export type MapId = 'autumn' | 'winter' | 'lake' | 'mountain' | 'gorge'
+export type MapId = 'autumn' | 'winter' | 'lake' | 'mountain' | 'gorge' | 'marsh'
 export type ClearingSuit = 'fox' | 'mouse' | 'rabbit'
 export type DeckId = 'standard' | 'exiles'
 
@@ -90,6 +90,20 @@ export const MAPS: RootMap[] = [
       [[380, 230], [330, 320], [320, 420], [350, 520], [355, 560]],
     ],
     note: 'Two rope bridges cross the gorge.',
+  },
+  {
+    id: 'marsh',
+    name: 'Marsh',
+    box: 'homeland',
+    ground: '#c98a5e',
+    path: '#4a3a24',
+    clearings: [[197, 81], [322, 74], [431, 96], [626, 126], [248, 194], [400, 220], [583, 258], [127, 295], [302, 303], [431, 344], [646, 363], [273, 400], [125, 434], [353, 449], [603, 505]],
+    paths: [[0, 1], [1, 2], [2, 3], [0, 4], [1, 5], [0, 7], [4, 5], [5, 6], [3, 6], [3, 10], [4, 8], [7, 8], [6, 9], [8, 9], [7, 12], [8, 11], [11, 12], [11, 13], [9, 14], [10, 14], [13, 14], [2, 5]],
+    rivers: [
+      [[583, 25], [540, 81], [482, 143], [423, 205], [392, 250], [337, 280], [310, 321], [263, 351], [217, 389], [189, 423], [164, 468], [142, 535], [135, 565]],
+      [[310, 321], [334, 344], [353, 374], [369, 408], [388, 441], [404, 479], [415, 513], [423, 565]],
+    ],
+    note: 'The big map: 15 clearings, suits dealt at random. With four players or fewer, three clearings are flooded and stop being clearings.',
   },
 ]
 

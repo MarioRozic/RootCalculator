@@ -35,7 +35,7 @@ No account, no ads, nothing to install. It runs in the browser and keeps your ga
   </tr>
   <tr>
     <td valign="top"><b>🎯 Pick fair factions</b><br/>Choose 2 to 6 players and the expansions you own. A live meter adds up each faction's <b>reach</b> against the minimum from the Law of Root. Tap to lock a faction in, tap again to exclude it, then <i>Randomize a fair set</i> fills the rest with a balanced lineup that always includes a militant faction.</td>
-    <td valign="top"><b>🗺️ Set up the woodland</b><br/>Swipe through the Autumn, Winter, Lake, Mountain and Gorge maps. Use the printed suits or deal random clearings, switch between the Standard and Exiles and Partisans decks, or roll the map and suits in one tap.</td>
+    <td valign="top"><b>🗺️ Set up the woodland</b><br/>Swipe through the Autumn, Winter, Lake, Mountain, Gorge and Marsh maps. Use the printed suits or deal random clearings, switch between the Standard and Exiles and Partisans decks, or roll the map and suits in one tap.</td>
     <td valign="top"><b>🎲 Turn and setup order</b><br/>Name each player, roll a random first player, and get the setup order (A, B, C…) with a short reminder of what every faction puts on the board.</td>
   </tr>
   <tr>
