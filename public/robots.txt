@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://mariorozic.github.io/RootCalculator/sitemap.xml
+Sitemap: https://root-companion.pehar.dev/sitemap.xml
