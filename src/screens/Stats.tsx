@@ -1,8 +1,8 @@
 import type { Dispatch } from 'react'
 import { FactionIcon } from '../components/FactionIcon'
 import { SupportLink } from '../components/SupportLink'
-import { FACTION_BY_ID, WIN_VP } from '../data/factions'
-import { displayName, type Action, type Game, type LogEntry, type TurnRecord } from '../game'
+import { FACTION_BY_ID, SUITS, WIN_VP } from '../data/factions'
+import { displayName, partnerOf, type Action, type Game, type LogEntry, type TurnRecord } from '../game'
 
 /** "42s", "4m 05s" or "1h 05m". */
 function formatSpan(ms: number) {
@@ -54,7 +54,9 @@ export function Stats({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
   )
 
   const standings = [...players].sort((a, b) => b.vp - a.vp)
-  const winner = standings[0].vp >= WIN_VP ? standings[0] : null
+  const domWinner = players.find((p) => p.faction === game.dominanceWin)
+  const winner = domWinner ?? (standings[0].vp >= WIN_VP ? standings[0] : null)
+  const domSuit = SUITS.find((s) => s.id === domWinner?.dominance)
 
   return (
     <div className="screen">
@@ -81,7 +83,11 @@ export function Stats({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
           </div>
         </div>
 
-        <div className="sub">{winner ? `${name(winner.faction)} won` : 'Final score'}</div>
+        <div className="sub">
+          {winner
+            ? `${name(winner.faction)}${partnerOf(players, winner) ? ` and ${name(partnerOf(players, winner)!.faction)}` : ''} won${domWinner ? ' by dominance' : ''}`
+            : 'Final score'}
+        </div>
         <div className="steps">
           {standings.map((p) => {
             const f = FACTION_BY_ID[p.faction]
@@ -94,7 +100,7 @@ export function Stats({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
                   {name(p.faction)}
                   {p.name.trim() && <small>{f.name}</small>}
                 </span>
-                <span className="num wide">{p.vp}</span>
+                <span className="num wide">{p.coalitionWith ? '🤝' : p.dominance ? SUITS.find((s) => s.id === p.dominance)?.emoji : p.vp}</span>
               </div>
             )
           })}
@@ -140,6 +146,17 @@ export function Stats({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
 
         <div className="sub">Highlights</div>
         <div className="steps">
+          {domWinner && (
+            <div className="step">
+              <span className="tag">{domSuit?.emoji ?? '👑'}</span>
+              <span className="n">
+                Won by dominance
+                <small>
+                  {name(domWinner.faction)} held the {domSuit?.name ?? ''} dominance card into their next turn
+                </small>
+              </span>
+            </div>
+          )}
           <div className="step">
             <span className="tag">🐢</span>
             <span className="n">

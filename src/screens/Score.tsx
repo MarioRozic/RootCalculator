@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch } from 'react'
 import { FactionIcon } from '../components/FactionIcon'
 import { FACTION_BY_ID, SUITS, WIN_VP, type FactionId } from '../data/factions'
-import { displayName, type Action, type Game, type Player } from '../game'
+import { coalitionTargets, displayName, isVagabond, onTrack, partnerOf, type Action, type Game, type Player } from '../game'
 
 const HOLD_MS = 450
 
@@ -48,7 +48,8 @@ export function Score({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
   const [showStandings, setShowStandings] = useState(false)
   const [confirmEnd, setConfirmEnd] = useState(false)
   const players = game.players
-  const winner = players.find((p) => p.vp >= WIN_VP)
+  const dominanceWinner = players.find((p) => p.faction === game.dominanceWin)
+  const winner = dominanceWinner ?? players.find((p) => p.vp >= WIN_VP)
   const cols = players.length <= 2 ? 1 : 2
   const rows = Math.ceil(players.length / cols)
   const current = FACTION_BY_ID[players[game.turn]?.faction ?? players[0].faction]
@@ -76,9 +77,9 @@ export function Score({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
               key={p.faction}
               player={p}
               current={i === game.turn}
-              partner={players.find((x) => x.coalitionWith === p.faction || p.coalitionWith === x.faction)}
+              partner={partnerOf(players, p)}
               rotated={game.rotate && Math.floor(i / cols) < Math.floor(rows / 2)}
-              onAdd={() => dispatch({ type: 'score', faction: p.faction, delta: 1 })}
+              onAdd={() => (!onTrack(p) ? setPad(p.faction) : dispatch({ type: 'score', faction: p.faction, delta: 1 }))}
               onRemove={() => dispatch({ type: 'score', faction: p.faction, delta: -1 })}
               onHold={() => setPad(p.faction)}
             />
@@ -86,6 +87,12 @@ export function Score({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
         </div>
       </div>
 
+      {game.dominanceWin && winner ? (
+        <button className="endturn" style={{ background: current.color, color: current.fg }} onClick={() => dispatch({ type: 'showWinner' })}>
+          🏆 {displayName(winner, FACTION_BY_ID[winner.faction].short)} won by dominance
+          <small>Tap to see the result</small>
+        </button>
+      ) : (
       <button
         className="endturn"
         style={{ background: current.color, color: current.fg }}
@@ -95,6 +102,7 @@ export function Score({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
         End {displayName(players[game.turn], current.short)} turn
         <small>{game.turn === players.length - 1 ? `→ round ${game.round + 1}` : `→ ${nextName}`}</small>
       </button>
+      )}
 
       <footer className="foot">
         <button onClick={() => setShowLog(true)}>☰ Log</button>
@@ -142,15 +150,41 @@ export function Score({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
         </Sheet>
       )}
 
-      {winner && !game.winnerSeen && <Winner winner={winner} players={players} round={game.round} startedAt={game.startedAt} dispatch={dispatch} />}
+      {game.dominanceCheck && !game.dominanceWin && (() => {
+        const p = players.find((x) => x.faction === game.dominanceCheck)!
+        const f = FACTION_BY_ID[p.faction]
+        const suit = SUITS.find((s) => s.id === p.dominance)
+        return (
+          <div className="scrim center">
+            <div className="win" style={{ borderColor: f.color }}>
+              <span className="dot big" style={{ background: f.color, color: f.fg }}>
+                <FactionIcon id={f.id} />
+              </span>
+              <b>{displayName(p, f.name)} holds {suit?.emoji} {suit?.name ?? ''} dominance</b>
+              <small>Do they rule the required clearings at the start of their turn?</small>
+              <div className="actions inline">
+                <button className="btn ghost" onClick={() => dispatch({ type: 'confirmDominance', won: false })}>
+                  No, keep playing
+                </button>
+                <button className="btn" onClick={() => dispatch({ type: 'confirmDominance', won: true })}>
+                  Yes, they win
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
+
+      {winner && !game.winnerSeen && <Winner winner={winner} byDominance={!!dominanceWinner} players={players} round={game.round} startedAt={game.startedAt} dispatch={dispatch} />}
     </div>
   )
 }
 
-function LeadLine({ players }: { players: Player[] }) {
-  const top = Math.max(...players.map((p) => p.vp))
+function LeadLine({ players: all }: { players: Player[] }) {
+  const players = all.filter(onTrack)
+  const top = Math.max(0, ...players.map((p) => p.vp))
   const leaders = players.filter((p) => p.vp === top)
-  const f = FACTION_BY_ID[leaders[0].faction]
+  const f = FACTION_BY_ID[(leaders[0] ?? all[0]).faction]
   if (top === 0) {
     return (
       <div className="leadline">
@@ -179,7 +213,8 @@ function LeadLine({ players }: { players: Player[] }) {
 /** Highest first; a token steps sideways when another token in that column is within 3 points. */
 function placeTokens(players: Player[], columns: number) {
   const placed: { col: number; vp: number }[] = []
-  return [...players]
+  return players
+    .filter(onTrack)
     .sort((a, b) => b.vp - a.vp)
     .map((p) => {
       let col = Array.from({ length: columns }, (_, c) => c).findIndex(
@@ -298,6 +333,7 @@ function Tile(props: {
   const timer = useRef<number | undefined>(undefined)
   const held = useRef(false)
   const suit = SUITS.find((s) => s.id === p.dominance)
+  const inCoalition = !!p.coalitionWith
 
   const start = () => {
     held.current = false
@@ -310,7 +346,7 @@ function Tile(props: {
 
   return (
     <div className={'tile' + (rotated ? ' rot' : '') + (props.current ? ' current' : '')} style={{ background: f.color, color: f.fg }}>
-      <span className="fill" style={{ height: `${(p.vp / WIN_VP) * 100}%` }} />
+      <span className="fill" style={{ height: suit || inCoalition ? 0 : `${(p.vp / WIN_VP) * 100}%` }} />
       <button
         className="hit"
         aria-label={`${f.name} ${p.vp} points. Tap to add one, hold for more`}
@@ -328,7 +364,7 @@ function Tile(props: {
           <FactionIcon id={f.id} className="ic" />
           {props.current && <span className="turn">▶ Turn</span>}
           <span className="fn">{displayName(p, f.short)}</span>
-          {suit ? (
+          {inCoalition ? null : suit ? (
             <span className="vp dom" title={`${suit.name} dominance`}>
               {suit.emoji}
             </span>
@@ -338,7 +374,7 @@ function Tile(props: {
           {partner && <span className="coal">🤝 {FACTION_BY_ID[partner.faction].short}</span>}
         </span>
       </button>
-      {f.losesVp && (
+      {f.losesVp && !suit && !inCoalition && (
         <button className="minus" aria-label={`Remove one point from ${f.name}`} onClick={props.onRemove}>
           −
         </button>
@@ -350,13 +386,19 @@ function Tile(props: {
 function Pad({ game, faction, dispatch, onClose }: { game: Game; faction: FactionId; dispatch: Dispatch<Action>; onClose: () => void }) {
   const p = game.players.find((x) => x.faction === faction)!
   const f = FACTION_BY_ID[faction]
-  const isVagabond = faction === 'vagabond' || faction === 'vagabond2'
+  const targets = coalitionTargets(game.players, faction)
+  const vagabond = isVagabond(faction)
   const add = (delta: number) => {
     dispatch({ type: 'score', faction, delta })
     onClose()
   }
   return (
     <Sheet title={`${f.name} · ${p.vp}`} onClose={onClose}>
+      {p.coalitionWith ? (
+        <p className="why">In a coalition: off the score scale. If {FACTION_BY_ID[p.coalitionWith].short} wins, so do you.</p>
+      ) : p.dominance ? (
+        <p className="why">Holding a dominance card: off the score scale. They win if it's still fulfilled on their next turn. Drop it to score again.</p>
+      ) : (
       <div className="pad">
         {[1, 2, 3, 4, 5].map((n) => (
           <button key={n} onClick={() => add(n)}>
@@ -374,12 +416,17 @@ function Pad({ game, faction, dispatch, onClose }: { game: Game; faction: Factio
           </button>
         ))}
       </div>
+      )}
+      {!p.coalitionWith && !vagabond && (
+      <>
       <div className="sub flat">Dominance card</div>
+      {p.vp < 10 && !p.dominance && <p className="why">Needs 10 victory points to play a dominance card.</p>}
       <div className="pad four">
         {SUITS.filter((s) => s.id !== 'frog' || game.players.some((x) => x.faction === 'lilypad')).map((s) => (
           <button
             key={s.id}
             className={p.dominance === s.id ? 'on' : ''}
+            disabled={p.vp < 10 && p.dominance !== s.id}
             onClick={() => {
               dispatch({ type: 'dominance', faction, suit: p.dominance === s.id ? null : s.id })
               onClose()
@@ -389,28 +436,36 @@ function Pad({ game, faction, dispatch, onClose }: { game: Game; faction: Factio
           </button>
         ))}
       </div>
-      {isVagabond && (
+      </>
+      )}
+      {vagabond && (
         <>
           <div className="sub flat">Coalition with</div>
-          <div className="pad four">
-            {game.players
-              .filter((x) => x.faction !== faction)
-              .map((x) => {
-                const xf = FACTION_BY_ID[x.faction]
-                return (
-                  <button
-                    key={x.faction}
-                    className={p.coalitionWith === x.faction ? 'on' : ''}
-                    onClick={() => {
-                      dispatch({ type: 'coalition', faction, with: p.coalitionWith === x.faction ? null : x.faction })
-                      onClose()
-                    }}
-                  >
-                    {xf.short}
-                  </button>
-                )
-              })}
-          </div>
+          {game.players.length < 4 && !p.coalitionWith && <p className="why">Coalitions are only available in 4+ player games.</p>}
+          {!p.coalitionWith && targets.length === 0 && game.players.length >= 4 && (
+            <p className="why">
+              {p.vp < 10
+                ? 'Needs 10 victory points to activate.'
+                : 'No eligible player: the target must have the fewest VP and not be in a coalition.'}
+            </p>
+          )}
+          {p.coalitionWith ? (
+            <p className="why">Partnered with {FACTION_BY_ID[p.coalitionWith].name}. This can't be undone by leaving.</p>
+          ) : (
+            <div className="pad four">
+              {targets.map((x) => (
+                <button
+                  key={x.faction}
+                  onClick={() => {
+                    dispatch({ type: 'coalition', faction, with: x.faction })
+                    onClose()
+                  }}
+                >
+                  {FACTION_BY_ID[x.faction].short}
+                </button>
+              ))}
+            </div>
+          )}
         </>
       )}
     </Sheet>
@@ -433,9 +488,9 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
   )
 }
 
-function Winner({ winner, players, round, startedAt, dispatch }: { winner: Player; players: Player[]; round: number; startedAt: number; dispatch: Dispatch<Action> }) {
+function Winner({ winner, byDominance, players, round, startedAt, dispatch }: { winner: Player; byDominance: boolean; players: Player[]; round: number; startedAt: number; dispatch: Dispatch<Action> }) {
   const f = FACTION_BY_ID[winner.faction]
-  const partner = players.find((x) => x.coalitionWith === winner.faction)
+  const partner = partnerOf(players, winner)
   const [endedAt] = useState(Date.now)
   return (
     <div className="scrim center">
@@ -448,7 +503,10 @@ function Winner({ winner, players, round, startedAt, dispatch }: { winner: Playe
           {partner ? ` and ${displayName(partner, FACTION_BY_ID[partner.faction].name)} win!` : ' wins!'}
         </b>
         <small>
-          Reached {WIN_VP} victory points in round {round} · {formatDuration(endedAt - startedAt)}
+          {byDominance
+            ? `Won by dominance (${SUITS.find((s) => s.id === winner.dominance)?.name ?? ''}) in round ${round}`
+            : `Reached ${WIN_VP} victory points in round ${round}`}{' '}
+          · {formatDuration(endedAt - startedAt)}
         </small>
         <div className="actions inline">
           <button className="btn ghost" onClick={() => dispatch({ type: 'undo' })}>
