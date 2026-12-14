@@ -5,7 +5,7 @@
 <h3>Score tracker, faction picker and woodland setup for the <em>Root</em> board game</h3>
 
 <p>
-  <a href="https://mariorozic.github.io/RootCalculator/"><img alt="Open the app" src="https://img.shields.io/badge/%F0%9F%8C%B2_Open_the_app-2f4a2a?style=for-the-badge" /></a>
+  <a href="https://root-companion.pehar.dev/"><img alt="Open the app" src="https://img.shields.io/badge/%F0%9F%8C%B2_Open_the_app-2f4a2a?style=for-the-badge" /></a>
 </p>
 
 <p>
@@ -64,13 +64,13 @@ Turn off any box you don't own and its factions and maps drop out of the picks a
 
 ## 📱 Use it at the table
 
-1. Open **[mariorozic.github.io/RootCalculator](https://mariorozic.github.io/RootCalculator/)** on a phone or tablet.
+1. Open **[root-companion.pehar.dev](https://root-companion.pehar.dev/)** on a phone or tablet.
 2. Add it to your home screen (Share → *Add to Home Screen* on iOS, or *Install app* on Android) so it opens full screen like a native app.
 3. Lay it flat between the players and start a new game.
 
 ## 🛠️ Run it locally
 
-You need Node.js 24 (the version the deploy uses).
+You need Node.js 24.
 
 ```bash
 git clone https://github.com/MarioRozic/RootCalculator.git
@@ -93,7 +93,7 @@ Then open http://localhost:5173.
 - **React 19 + TypeScript**, bundled with **Vite**. No UI library, just hand-written CSS in `src/index.css`.
 - All game state lives in one reducer in `src/game.ts` and is saved to `localStorage` after every change.
 - Faction data (reach, setup order, colours) is in `src/data/factions.ts`, and the maps and clearing layouts are in `src/data/maps.ts`.
-- Every push to `main` is built and deployed to **GitHub Pages** by `.github/workflows/deploy.yml`.
+- `npm run build` writes the static site to `dist/`, which any static web host can serve.
 
 ```
 src/
