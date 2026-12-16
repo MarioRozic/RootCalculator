@@ -18,6 +18,19 @@ export function partnerOf(players: Player[], p: Player): Player | undefined {
   return players.find((x) => x.faction === p.coalitionWith) ?? players.find((x) => x.coalitionWith === p.faction)
 }
 
+/**
+ * Grid slot (row-major) of each seat, clockwise: across the top row, down the right column,
+ * then back up the left column. One-column layouts (2 players) just run top to bottom.
+ */
+export function seatSlots(n: number): number[] {
+  if (n <= 2) return Array.from({ length: n }, (_, i) => i)
+  const rows = Math.ceil(n / 2)
+  const slots = [0]
+  for (let r = 0; r < rows; r++) if (2 * r + 1 < n) slots.push(2 * r + 1)
+  for (let r = rows - 1; r >= 1; r--) slots.push(2 * r)
+  return slots
+}
+
 export const isVagabond = (f: FactionId) => f === 'vagabond' || f === 'vagabond2'
 
 /**
@@ -59,8 +72,10 @@ export interface Game {
   excluded: FactionId[]
   /** Factions players tapped in; randomize keeps these and rerolls the rest of the selection. */
   locked: FactionId[]
-  /** In turn order, clockwise from the first player. */
+  /** In turn order, clockwise from the first player. Derived from seats and the first player. */
   players: Player[]
+  /** Faction at each seat, clockwise around the table, starting at the top-left tile. */
+  seats: FactionId[]
   round: number
   /** Index into players of whose turn it is. */
   turn: number
@@ -73,8 +88,7 @@ export interface Game {
   /** Epoch ms when the game was ended, or 0 while it's being played. */
   endedAt: number
   log: LogEntry[]
-  undo: { players: Player[]; log: LogEntry[]; round: number; turn: number; turns: TurnRecord[]; turnStartedAt: number; dominanceWin: FactionId | null }[]
-  rotate: boolean
+  undo: { players: Player[]; seats: FactionId[]; log: LogEntry[]; round: number; turn: number; turns: TurnRecord[]; turnStartedAt: number; dominanceWin: FactionId | null }[]
   winnerSeen: boolean
   /** Player who won by holding a fulfilled dominance card into their next turn, if any. */
   dominanceWin: FactionId | null
@@ -100,6 +114,7 @@ export type Action =
   | { type: 'setDeck'; deck: DeckId }
   | { type: 'setName'; index: number; name: string }
   | { type: 'rollFirst' }
+  | { type: 'swapSeats'; a: FactionId; b: FactionId }
   | { type: 'start' }
   | { type: 'back' }
   | { type: 'score'; faction: FactionId; delta: number }
@@ -107,7 +122,6 @@ export type Action =
   | { type: 'coalition'; faction: FactionId; with: FactionId | null }
   | { type: 'undo' }
   | { type: 'endTurn' }
-  | { type: 'toggleRotate' }
   | { type: 'dismissWinner' }
   | { type: 'showWinner' }
   | { type: 'confirmDominance'; won: boolean }
@@ -126,6 +140,7 @@ function initial(): Game {
     excluded: [],
     locked: [],
     players: [],
+    seats: [],
     round: 1,
     turn: 0,
     startedAt: 0,
@@ -134,7 +149,6 @@ function initial(): Game {
     endedAt: 0,
     log: [],
     undo: [],
-    rotate: false,
     winnerSeen: false,
     dominanceWin: null,
     dominanceCheck: null,
@@ -152,6 +166,7 @@ function load(): Game {
       // Saves from older versions can hold a map or deal this version doesn't know.
       const m = MAP_BY_ID[g.map]
       if (!m || (g.clearings && g.clearings.length !== m.clearings.length)) g = { ...g, map: 'autumn', clearings: null }
+      if (g.seats.length !== g.players.length) g = { ...g, seats: g.players.map((p) => p.faction) }
       if (g.screen === 'score' && !g.startedAt) g = { ...g, startedAt: Date.now() }
       if (g.screen === 'score' && !g.turnStartedAt) g = { ...g, turnStartedAt: Date.now() }
       if (g.screen === 'stats' && !g.endedAt) g = { ...g, endedAt: Date.now() }
@@ -164,7 +179,16 @@ function load(): Game {
 }
 
 function withUndo(g: Game): Game['undo'] {
-  return [...g.undo, { players: g.players, log: g.log, round: g.round, turn: g.turn, turns: g.turns, turnStartedAt: g.turnStartedAt, dominanceWin: g.dominanceWin }].slice(-100)
+  return [...g.undo, { players: g.players, seats: g.seats, log: g.log, round: g.round, turn: g.turn, turns: g.turns, turnStartedAt: g.turnStartedAt, dominanceWin: g.dominanceWin }].slice(-100)
+}
+
+/** Rebuilds turn order from the seats, clockwise from `first`, keeping the turn on the same faction. */
+function reseat(g: Game, seats: FactionId[], first: FactionId): Game {
+  const start = Math.max(0, seats.indexOf(first))
+  const order = [...seats.slice(start), ...seats.slice(0, start)]
+  const players = order.map((id) => g.players.find((p) => p.faction === id)!)
+  const turnFaction = g.players[g.turn]?.faction
+  return { ...g, seats, players, turn: Math.max(0, order.indexOf(turnFaction)) }
 }
 
 function updatePlayer(g: Game, id: FactionId, fn: (p: Player) => Player) {
@@ -207,14 +231,22 @@ function reducer(g: Game, a: Action): Game {
     case 'toSetup': {
       const old = new Map(g.players.map((p) => [p.faction, p.name]))
       const players = g.selected.map((f) => ({ faction: f, name: old.get(f) ?? '', vp: 0, dominance: null, coalitionWith: null }))
-      return { ...g, screen: 'woodland', players }
+      return { ...g, screen: 'woodland', players, seats: players.map((p) => p.faction) }
     }
     case 'setName':
       return { ...g, players: g.players.map((p, i) => (i === a.index ? { ...p, name: a.name } : p)) }
     case 'rollFirst': {
       // Seating stays the same; a random player goes first and the rest follow clockwise.
-      const first = Math.floor(Math.random() * g.players.length)
-      return { ...g, players: [...g.players.slice(first), ...g.players.slice(0, first)] }
+      const first = g.seats[Math.floor(Math.random() * g.seats.length)]
+      return reseat(g, g.seats, first)
+    }
+    case 'swapSeats': {
+      const i = g.seats.indexOf(a.a)
+      const j = g.seats.indexOf(a.b)
+      if (i < 0 || j < 0 || i === j) return g
+      const seats = [...g.seats]
+      ;[seats[i], seats[j]] = [seats[j], seats[i]]
+      return { ...reseat(g, seats, g.players[0].faction), undo: withUndo(g) }
     }
     case 'start':
       return {
@@ -288,7 +320,7 @@ function reducer(g: Game, a: Action): Game {
     case 'undo': {
       const last = g.undo[g.undo.length - 1]
       if (!last) return g
-      return { ...g, ...last, undo: g.undo.slice(0, -1), winnerSeen: false, dominanceCheck: null }
+      return { ...g, ...last, seats: last.seats ?? g.seats, undo: g.undo.slice(0, -1), winnerSeen: false, dominanceCheck: null }
     }
     case 'endTurn': {
       // Passing the turn back to the first player starts a new round.
@@ -306,8 +338,6 @@ function reducer(g: Game, a: Action): Game {
         turnStartedAt: now,
       }
     }
-    case 'toggleRotate':
-      return { ...g, rotate: !g.rotate }
     case 'dismissWinner':
       return { ...g, winnerSeen: true }
     case 'showWinner':

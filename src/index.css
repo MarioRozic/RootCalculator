@@ -592,10 +592,6 @@ input:focus-visible {
   pointer-events: none;
 }
 
-.tile.rot .in {
-  transform: rotate(180deg);
-}
-
 .tile .ic {
   width: 24px;
   height: 24px;
@@ -645,13 +641,6 @@ input:focus-visible {
   font-size: 1.25rem;
   font-weight: 800;
   z-index: 1;
-}
-
-.tile.rot .minus {
-  bottom: auto;
-  left: auto;
-  top: 6px;
-  right: 6px;
 }
 
 .g5 .tile .vp,
@@ -865,6 +854,10 @@ input:focus-visible {
   border: 2px solid rgba(0, 0, 0, 0.2);
   font-weight: 800;
   font-size: 1.05rem;
+}
+
+.endturn:disabled {
+  opacity: 0.45;
 }
 
 .endturn svg {
@@ -1251,4 +1244,62 @@ input:focus-visible {
 
 .support-issue {
   margin-top: -6px;
+}
+
+.tile.arr {
+  transition: box-shadow 0.15s;
+  border-style: dashed;
+  border-color: var(--ink);
+  touch-action: none;
+  cursor: grab;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.tile.arr.picked {
+  animation: pick-pulse 1.2s ease-in-out infinite;
+}
+
+.tile.arr.lift {
+  box-shadow: 0 14px 24px rgba(0, 0, 0, 0.35);
+  z-index: 5;
+}
+
+.tile.arr.over {
+  box-shadow: 0 0 0 4px var(--paper), 0 0 0 7px var(--ink);
+}
+
+.tile.arr .turn {
+  animation: star-pop 0.45s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+@keyframes pick-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 4px var(--paper), 0 0 0 7px var(--ink);
+  }
+  50% {
+    box-shadow: 0 0 0 4px var(--paper), 0 0 0 11px var(--ink);
+  }
+}
+
+@keyframes star-pop {
+  from {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile.arr,
+  .tile.arr .turn,
+  .tile.arr.picked {
+    animation: none;
+    transition: none;
+  }
 }
