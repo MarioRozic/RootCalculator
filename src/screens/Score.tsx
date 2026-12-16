@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type Dispatch } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch } from 'react'
 import { FactionIcon } from '../components/FactionIcon'
 import { FACTION_BY_ID, SUITS, WIN_VP, type FactionId } from '../data/factions'
-import { coalitionTargets, displayName, isVagabond, onTrack, partnerOf, type Action, type Game, type Player } from '../game'
+import { coalitionTargets, displayName, isVagabond, onTrack, partnerOf, seatSlots, type Action, type Game, type Player } from '../game'
 
 const HOLD_MS = 450
 
@@ -47,11 +47,42 @@ export function Score({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
   const [showLog, setShowLog] = useState(false)
   const [showStandings, setShowStandings] = useState(false)
   const [confirmEnd, setConfirmEnd] = useState(false)
+  const [arrange, setArrange] = useState(false)
+  const [picked, setPicked] = useState<FactionId | null>(null)
+  const grid = useRef<HTMLDivElement>(null)
+  // Tile positions from just before a seat change, so the layout effect can slide them over.
+  const before = useRef<Map<string, DOMRect>>(new Map())
+  const order = game.players.map((p) => p.faction).join()
+
+  const reseat = (a: Action) => {
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      before.current = new Map(
+        [...(grid.current?.querySelectorAll<HTMLElement>('[data-faction]') ?? [])].map((el) => [el.dataset.faction!, el.getBoundingClientRect()]),
+      )
+    }
+    dispatch(a)
+  }
+
+  useLayoutEffect(() => {
+    const was = before.current
+    before.current = new Map()
+    if (!was.size) return
+    grid.current?.querySelectorAll<HTMLElement>('[data-faction]').forEach((el) => {
+      const a = was.get(el.dataset.faction!)
+      if (!a) return
+      const b = el.getBoundingClientRect()
+      const dx = a.left - b.left
+      const dy = a.top - b.top
+      if (dx || dy) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' })
+    })
+  }, [game.seats, order])
   const players = game.players
   const dominanceWinner = players.find((p) => p.faction === game.dominanceWin)
   const winner = dominanceWinner ?? players.find((p) => p.vp >= WIN_VP)
   const cols = players.length <= 2 ? 1 : 2
-  const rows = Math.ceil(players.length / cols)
+  const slots = seatSlots(players.length)
+  // Seat index shown in each grid slot.
+  const slotOrder = players.map((_, slot) => slots.indexOf(slot))
   const current = FACTION_BY_ID[players[game.turn]?.faction ?? players[0].faction]
   const next = players[(game.turn + 1) % players.length]
   const nextName = displayName(next, FACTION_BY_ID[next.faction].short)
@@ -71,19 +102,29 @@ export function Score({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
 
       <div className="sidewrap">
         <Ruler players={players} onOpen={() => setShowStandings(true)} />
-        <div className={`grid g${players.length}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
-          {players.map((p, i) => (
-            <Tile
-              key={p.faction}
-              player={p}
-              current={i === game.turn}
-              partner={partnerOf(players, p)}
-              rotated={game.rotate && Math.floor(i / cols) < Math.floor(rows / 2)}
-              onAdd={() => (!onTrack(p) ? setPad(p.faction) : dispatch({ type: 'score', faction: p.faction, delta: 1 }))}
-              onRemove={() => dispatch({ type: 'score', faction: p.faction, delta: -1 })}
-              onHold={() => setPad(p.faction)}
-            />
-          ))}
+        <div ref={grid} className={`grid g${players.length}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+          {slotOrder.map((k) => {
+            const p = players.find((x) => x.faction === game.seats[k])!
+            return (
+              <Tile
+                key={p.faction}
+                player={p}
+                current={p.faction === players[game.turn]?.faction}
+                first={p.faction === players[0].faction}
+                partner={partnerOf(players, p)}
+                arrange={arrange}
+                picked={picked === p.faction}
+                onAdd={() => (!onTrack(p) ? setPad(p.faction) : dispatch({ type: 'score', faction: p.faction, delta: 1 }))}
+                onRemove={() => dispatch({ type: 'score', faction: p.faction, delta: -1 })}
+                onHold={() => setPad(p.faction)}
+                onSwap={(other) => {
+                  reseat({ type: 'swapSeats', a: p.faction, b: other })
+                  setPicked(null)
+                }}
+                onPick={() => (picked && picked !== p.faction ? (reseat({ type: 'swapSeats', a: picked, b: p.faction }), setPicked(null)) : setPicked(picked === p.faction ? null : p.faction))}
+              />
+            )
+          })}
         </div>
       </div>
 
@@ -96,6 +137,7 @@ export function Score({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
       <button
         className="endturn"
         style={{ background: current.color, color: current.fg }}
+        disabled={arrange}
         onClick={() => dispatch({ type: 'endTurn' })}
       >
         <FactionIcon id={current.id} />
@@ -106,8 +148,8 @@ export function Score({ game, dispatch }: { game: Game; dispatch: Dispatch<Actio
 
       <footer className="foot">
         <button onClick={() => setShowLog(true)}>☰ Log</button>
-        <button onClick={() => dispatch({ type: 'toggleRotate' })} aria-pressed={game.rotate}>
-          ⟳ Rotate{game.rotate ? ' on' : ''}
+        <button onClick={() => { setArrange(!arrange); setPicked(null) }} aria-pressed={arrange}>
+          {arrange ? '✓ Done' : '⇅ Seats'}
         </button>
         <button onClick={() => setConfirmEnd(true)}>⚑ End game</button>
       </footer>
@@ -323,12 +365,16 @@ function Tile(props: {
   player: Player
   partner?: Player
   current: boolean
-  rotated: boolean
+  first: boolean
+  arrange: boolean
+  picked: boolean
+  onSwap: (other: FactionId) => void
+  onPick: () => void
   onAdd: () => void
   onRemove: () => void
   onHold: () => void
 }) {
-  const { player: p, partner, rotated } = props
+  const { player: p, partner } = props
   const f = FACTION_BY_ID[p.faction]
   const timer = useRef<number | undefined>(undefined)
   const held = useRef(false)
@@ -343,9 +389,58 @@ function Tile(props: {
     }, HOLD_MS)
   }
   const cancel = () => window.clearTimeout(timer.current)
+  const [drag, setDrag] = useState<{ x: number; y: number; moved: boolean } | null>(null)
+  const origin = useRef({ x: 0, y: 0 })
+  // The tile under the finger while dragging gets a highlight; set on the DOM so moves don't re-render the grid.
+  const hover = (x: number, y: number) => {
+    const el = document.elementsFromPoint(x, y).find((n): n is HTMLElement => n instanceof HTMLElement && !!n.dataset.faction && n.dataset.faction !== p.faction)
+    document.querySelectorAll('.tile.over').forEach((t) => t !== el && t.classList.remove('over'))
+    el?.classList.add('over')
+    return el
+  }
+
+  if (props.arrange) {
+    return (
+      <div
+        data-faction={p.faction}
+        className={'tile arr' + (props.picked ? ' picked' : '') + (drag?.moved ? ' lift' : '')}
+        style={{ background: f.color, color: f.fg, transform: drag?.moved ? `translate(${drag.x}px, ${drag.y}px)` : undefined, zIndex: drag ? 5 : undefined }}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          origin.current = { x: e.clientX, y: e.clientY }
+          setDrag({ x: 0, y: 0, moved: false })
+        }}
+        onPointerMove={(e) => {
+          if (!drag) return
+          const x = e.clientX - origin.current.x
+          const y = e.clientY - origin.current.y
+          setDrag({ x, y, moved: drag.moved || Math.hypot(x, y) > 8 })
+          if (drag.moved || Math.hypot(x, y) > 8) hover(e.clientX, e.clientY)
+        }}
+        onPointerCancel={() => {
+          document.querySelectorAll('.tile.over').forEach((t) => t.classList.remove('over'))
+          setDrag(null)
+        }}
+        onPointerUp={(e) => {
+          const moved = drag?.moved
+          const target = moved ? hover(e.clientX, e.clientY) : undefined
+          document.querySelectorAll('.tile.over').forEach((t) => t.classList.remove('over'))
+          setDrag(null)
+          if (!moved) return props.onPick()
+          if (target) props.onSwap(target.dataset.faction as FactionId)
+        }}
+      >
+        <span className="in">
+          <FactionIcon id={f.id} className="ic" />
+          <span className="fn">{displayName(p, f.short)}</span>
+          {props.first && <span className="turn">★ Starts</span>}
+        </span>
+      </div>
+    )
+  }
 
   return (
-    <div className={'tile' + (rotated ? ' rot' : '') + (props.current ? ' current' : '')} style={{ background: f.color, color: f.fg }}>
+    <div className={'tile' + (props.current ? ' current' : '')} style={{ background: f.color, color: f.fg }}>
       <span className="fill" style={{ height: suit || inCoalition ? 0 : `${(p.vp / WIN_VP) * 100}%` }} />
       <button
         className="hit"
