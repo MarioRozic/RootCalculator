@@ -76,20 +76,41 @@ export function isLegalSet(ids: FactionId[]) {
   return !ids.includes('vagabond2') || ids.includes('vagabond')
 }
 
+function shuffle<T>(items: T[]): T[] {
+  const a = [...items]
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
+}
+
 /**
  * Rolls random sets until one meets the reach minimum, has a militant faction and is legal.
  * Locked factions are always kept; the rest are drawn from the pool.
+ * Avoids returning the same set as `avoid` (the previous roll) when another valid set exists.
  */
-export function randomFairSet(count: number, pool: Faction[], locked: Faction[] = []): FactionId[] | null {
+export function randomFairSet(
+  count: number,
+  pool: Faction[],
+  locked: Faction[] = [],
+  avoid: FactionId[] = [],
+): FactionId[] | null {
   const rest = pool.filter((f) => !locked.includes(f))
+  const avoidKey = [...avoid].sort().join(',')
+  let fallback: FactionId[] | null = null
   for (let attempt = 0; attempt < 5000; attempt++) {
-    const shuffled = [...locked, ...[...rest].sort(() => Math.random() - 0.5)].slice(0, count)
+    const shuffled = [...locked, ...shuffle(rest)].slice(0, count)
     const ids = shuffled.map((f) => f.id)
     if (shuffled.length < count) return null
     if (!isLegalSet(ids)) continue
     if (!shuffled.some((f) => f.militant)) continue
     if (shuffled.reduce((s, f) => s + f.reach, 0) < MIN_REACH[count]) continue
+    if ([...ids].sort().join(',') === avoidKey) {
+      if (!fallback) fallback = ids
+      continue
+    }
     return ids
   }
-  return null
+  return fallback
 }

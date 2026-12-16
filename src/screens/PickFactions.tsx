@@ -17,7 +17,7 @@ export function PickFactions({ game, dispatch }: { game: Game; dispatch: Dispatc
   const hasMilitant = chosen.some((f) => f.militant)
 
   function randomize() {
-    const ids = randomFairSet(game.playerCount, pool.filter((f) => !excluded.includes(f.id)), locked)
+    const ids = randomFairSet(game.playerCount, pool.filter((f) => !excluded.includes(f.id)), locked, game.selected)
     if (ids) {
       setError('')
       dispatch({ type: 'setSelected', ids })
